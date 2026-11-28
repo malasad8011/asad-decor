@@ -1,0 +1,47 @@
+name: Build Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+      - run: npm run build
+      - run: pip install pillow
+      - name: Create Android project
+        run: |
+          [ -d android ] || npx cap add android
+          python3 scripts/patch_android.py
+      - run: npx cap sync android
+      - name: Build debug APK (installable immediately)
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Build release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+      - name: Align and sign release APK
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > release.jks; PASS="$KS_PASS"; ALIAS=asad
+          else PASS=asad-release-123; ALIAS=asad; keytool -genkeypair -keystore release.jks -alias asad -keyalg RSA -keysize 2048 -validity 10000 -storepass $PASS -keypass $PASS -dname "CN=ASAD DECOR STUDIO"; fi
+          UNSIGNED=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
+          $BT/zipalign -p -f 4 "$UNSIGNED" aligned.apk
+          $BT/apksigner sign --ks release.jks --ks-key-alias $ALIAS --ks-pass pass:$PASS --out ASAD-DECOR-STUDIO-release.apk aligned.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk ASAD-DECOR-STUDIO-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ASAD-DECOR-STUDIO-APK
+          path: |
+            ASAD-DECOR-STUDIO-release.apk
+            ASAD-DECOR-STUDIO-debug.apk
